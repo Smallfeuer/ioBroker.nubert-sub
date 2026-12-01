@@ -25,7 +25,7 @@ jobs:
 
       # pull_request_target checks out the base branch, so the rules come from main, not from the PR
       - name: Checkout (base branch)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Check rules in .github/auto-merge.yml
         id: rules
