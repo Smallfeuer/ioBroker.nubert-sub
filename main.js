@@ -2,7 +2,8 @@
 
 /*
  * ioBroker.nubert-sub
- * Controls a Nubert X-Sub subwoofer via Bluetooth LE (BlueZ / D-Bus).
+ * Controls a Nubert X-Sub subwoofer via Bluetooth LE, either with an own controller
+ * (BlueZ / D-Bus) or through the ble-gateway adapter (see lib/transport.js).
  *
  * The sub accepts only one BLE connection at a time, so the adapter connects
  * on demand and disconnects shortly afterwards (the vendor app can connect then).
@@ -11,11 +12,9 @@
  */
 
 const utils = require('@iobroker/adapter-core');
-const { createBluetooth } = require('node-ble');
-const { Variant } = require('dbus-next');
 const P = require('./lib/protocol');
-const { fixMatchRules } = require('./lib/dbusfix');
 const NAMES = require('./lib/names');
+const { noConnection } = require('./lib/transport');
 
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
 const CONNECT_ATTEMPTS = 5;
@@ -23,37 +22,6 @@ const WAKE_DELAY = 4000; // the sub needs a moment after power-on before it repo
 // Right after a new connection the sub confirms a power command but sometimes does not execute it
 // (seen after longer idle times). Waiting a few seconds after connecting avoids that.
 const POWER_SETTLE = 5000;
-
-/**
- * D-Bus helper of node-ble objects (not part of the node-ble typings).
- *
- * @typedef {object} BusHelper
- * @property {(name: string, value: unknown) => Promise<void>} set set a D-Bus property
- * @property {(name: string) => Promise<unknown>} prop read a D-Bus property
- * @property {(name: string, ...args: unknown[]) => Promise<unknown>} callMethod call a D-Bus method
- * @property {() => void} removeListeners drop the PropertiesChanged subscription
- */
-
-/**
- * Access node-ble internals that its typings do not declare.
- *
- * @param {object} obj node-ble Bluetooth, Adapter or Device
- * @returns {{ helper: BusHelper, dbus: import('node:events').EventEmitter }} the same object, typed
- */
-function bleInternals(obj) {
-    return /** @type {{ helper: BusHelper, dbus: import('node:events').EventEmitter }} */ (
-        /** @type {unknown} */ (obj)
-    );
-}
-
-/**
- * Error meaning "the sub cannot be reached" (logged as error, instance status red).
- *
- * @param {string} msg message
- */
-function noConnection(msg) {
-    return Object.assign(new Error(msg), { code: 'NO_CONNECTION' });
-}
 
 /** @type {Record<string, ioBroker.StateCommon>} */
 const STATES = {
@@ -165,6 +133,9 @@ class NubertSub extends utils.Adapter {
     constructor(options = {}) {
         super({ ...options, name: 'nubert-sub' });
         this.queue = Promise.resolve();
+        /** @type {import('./lib/transport').BleTransport | null} */
+        this.transport = null;
+        /** @type {import('./lib/transport').BleLink | null} */
         this.conn = null;
         this.connectedAt = 0;
         this.fw = {};
@@ -181,14 +152,8 @@ class NubertSub extends utils.Adapter {
         await this.setState('info.connection', false, true);
         await this.createObjects();
 
-        const ble = createBluetooth();
-        this.bt = ble.bluetooth;
-        this.destroyBt = ble.destroy;
-        // without this an unreachable system D-Bus would crash the adapter
-        bleInternals(this.bt).dbus.on('error', e => this.log.warn(`D-Bus: ${e.message}`));
-        // dbus-next 0.10.2 never releases signal match rules (see lib/dbusfix.js)
-        const dbus = /** @type {unknown} */ (bleInternals(this.bt).dbus);
-        fixMatchRules(/** @type {import('./lib/dbusfix').MatchBus} */ (dbus));
+        this.transport = this.createTransport();
+        await this.transport.init();
 
         this.mac = String(this.config.mac || '')
             .trim()
@@ -211,6 +176,25 @@ class NubertSub extends utils.Adapter {
             await this.delay(1000);
             await this.write(P.STATUS_REQ);
         });
+    }
+
+    /**
+     * Own Bluetooth controller (BlueZ) or the ble-gateway adapter, see lib/transport.js.
+     *
+     * @returns {import('./lib/transport').BleTransport} the transport
+     */
+    createTransport() {
+        if (this.config.source === 'gateway') {
+            const { GatewayTransport } = require('./lib/transport-gateway');
+            const gateway =
+                String(this.config.gatewayInstance || '')
+                    .trim()
+                    .replace(/^system\.adapter\./, '') || 'ble-gateway.0';
+            return new GatewayTransport(this, gateway);
+        }
+        // node-ble and dbus-next are loaded only here, never in gateway mode
+        const { DirectTransport } = require('./lib/transport-direct');
+        return new DirectTransport(this, String(this.config.hci || '').trim());
     }
 
     async createObjects() {
@@ -288,39 +272,27 @@ class NubertSub extends utils.Adapter {
 
     async ensureConnected() {
         if (this.conn) {
-            const ok = await this.conn.device.isConnected().catch(() => false);
+            const ok = await this.conn.isConnected().catch(() => false);
             if (ok) {
                 return;
             }
             this.conn = null;
         }
-        const adapter = await this.getBtAdapter();
-        if (!(await adapter.isPowered())) {
-            throw noConnection(`Bluetooth adapter ${await adapter.getName().catch(() => '')} is not powered`);
-        }
+        // Bluetooth adapter powered / ble-gateway running
+        await this.transport.prepare();
         let last;
         let tries = 0;
         for (let attempt = 1; attempt <= CONNECT_ATTEMPTS && !this.stopping; attempt++) {
             tries = attempt;
             try {
-                const device = await this.getDevice(adapter);
-                if (await device.isConnected()) {
-                    // stale BlueZ connection: the sub does not advertise while one exists
-                    this.log.info('Closing stale BlueZ connection');
-                    await device.disconnect().catch(() => {});
-                    await this.delay(2000);
-                }
-                await device.connect();
-                const gatt = await device.gatt();
-                const char = await this.findCharacteristic(gatt);
-                char.on('valuechanged', buf => this.onNotify(buf));
-                await char.startNotifications();
-                device.once('disconnect', () => {
-                    this.log.debug('BLE disconnected');
-                    this.conn = null;
-                    this.setState('bleConnected', false, true);
+                this.conn = await this.transport.connect(this.mac, this.charUuid, {
+                    onData: buf => this.onNotify(buf),
+                    onDisconnect: () => {
+                        this.log.debug('BLE disconnected');
+                        this.conn = null;
+                        this.setState('bleConnected', false, true);
+                    },
                 });
-                this.conn = { device, char };
                 await this.setState('bleConnected', true, true);
                 await this.setState('info.connection', true, true); // sub reachable: instance status green
                 if (attempt > 1) {
@@ -338,7 +310,8 @@ class NubertSub extends utils.Adapter {
                 if (e.final) {
                     break;
                 }
-                // BlueZ often aborts the first attempt right away (le-connection-abort-by-local);
+                // BlueZ often aborts the first attempt right away (le-connection-abort-by-local),
+                // through the gateway the controller may drop the link while it is set up (HCI 0x02 / 0x3E);
                 // a quick retry usually succeeds
                 this.log.debug(`Connect attempt ${attempt} failed: ${e.message}`);
                 await this.delay(attempt < 3 ? 1000 : 3000);
@@ -349,70 +322,13 @@ class NubertSub extends utils.Adapter {
         );
     }
 
-    async getBtAdapter() {
-        const hci = String(this.config.hci || '').trim();
-        try {
-            return hci ? await this.bt.getAdapter(hci) : await this.bt.defaultAdapter();
-        } catch (e) {
-            throw noConnection(`Bluetooth adapter ${hci || '(default)'} not available: ${e.message}`);
-        }
-    }
-
-    /**
-     * Use the device BlueZ already knows; discover only if it is unknown.
-     * Marking it trusted keeps it known, so later connects need no discovery.
-     *
-     * @param {import("node-ble").Adapter} adapter node-ble adapter
-     */
-    async getDevice(adapter) {
-        try {
-            return await adapter.getDevice(this.mac);
-        } catch {
-            this.log.info(`${this.mac} not known to BlueZ yet, searching (max. 30 s)`);
-        }
-        const started = !(await adapter.isDiscovering());
-        if (started) {
-            await adapter.startDiscovery();
-        }
-        let device;
-        try {
-            device = await adapter.waitDevice(this.mac, 30000);
-        } catch {
-            // retrying makes no sense: the next attempt would search another 30 s
-            throw Object.assign(new Error(`${this.mac} not found during 30 s search`), { final: true });
-        } finally {
-            if (started) {
-                await adapter.stopDiscovery().catch(() => {});
-            }
-        }
-        await bleInternals(device)
-            .helper.set('Trusted', new Variant('b', true))
-            .catch(e => this.log.debug(`trust: ${e.message}`));
-        return device;
-    }
-
-    async findCharacteristic(gatt) {
-        for (const uuid of await gatt.services()) {
-            const service = await gatt.getPrimaryService(uuid);
-            if ((await service.characteristics()).includes(this.charUuid)) {
-                return service.getCharacteristic(this.charUuid);
-            }
-        }
-        throw new Error(`characteristic ${this.charUuid} not found`);
-    }
-
     async write(bytes) {
         if (!this.conn) {
             throw new Error('not connected');
         }
         const buf = Buffer.from(bytes);
         this.log.debug(`-> ${P.hex(buf)}`);
-        const c = this.conn.char;
-        if (typeof c.writeValueWithoutResponse === 'function') {
-            await c.writeValueWithoutResponse(buf);
-        } else {
-            await c.writeValue(buf, { type: 'command' });
-        }
+        await this.conn.write(buf);
     }
 
     async disconnect() {
@@ -423,11 +339,7 @@ class NubertSub extends utils.Adapter {
             return;
         }
         try {
-            conn.char.removeAllListeners('valuechanged');
-            await conn.char.stopNotifications().catch(() => {});
-            // node-ble keeps the characteristic's PropertiesChanged subscription otherwise
-            bleInternals(conn.char).helper.removeListeners();
-            await conn.device.disconnect();
+            await conn.close();
         } catch (e) {
             this.log.debug(`disconnect: ${e.message}`);
         }
@@ -454,46 +366,13 @@ class NubertSub extends utils.Adapter {
     // ---------------------------------------------------------------- search
 
     /**
-     * Search for Nubert devices (BLE discovery).
+     * Search for Nubert devices (BLE discovery, or the scan of the ble-gateway).
      *
      * @param {number} seconds discovery time
      * @returns {Promise<{mac: string, name: string, rssi: number|null}[]>} found devices, strongest first
      */
     async scan(seconds) {
-        const adapter = await this.getBtAdapter();
-        if (!(await adapter.isPowered())) {
-            throw new Error('Bluetooth adapter is not powered');
-        }
-        await bleInternals(adapter)
-            .helper.callMethod('SetDiscoveryFilter', { Transport: new Variant('s', 'le') })
-            .catch(() => {});
-        const started = !(await adapter.isDiscovering());
-        if (started) {
-            await adapter.startDiscovery();
-        }
-        try {
-            await this.delay(seconds * 1000);
-        } finally {
-            if (started) {
-                await adapter.stopDiscovery().catch(() => {});
-            }
-        }
-        /** @type {{ mac: string, name: string, rssi: number | null }[]} */
-        const found = [];
-        for (const mac of await adapter.devices()) {
-            const dev = await adapter.getDevice(mac).catch(() => null);
-            if (!dev) {
-                continue;
-            }
-            const name = await dev.getName().catch(() => dev.getAlias().catch(() => ''));
-            if (!P.isNubert(name)) {
-                continue;
-            }
-            const rssi = await bleInternals(dev)
-                .helper.prop('RSSI')
-                .catch(() => null);
-            found.push({ mac: mac.toUpperCase(), name, rssi: typeof rssi === 'number' ? rssi : null });
-        }
+        const found = await this.transport.scan(seconds, P.isNubert);
         found.sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999));
         return found;
     }
@@ -520,6 +399,10 @@ class NubertSub extends utils.Adapter {
 
     async onMessage(obj) {
         if (!obj || typeof obj !== 'object' || !obj.command) {
+            return;
+        }
+        // gattNotify / gattDisconnected pushed by the ble-gateway
+        if (this.transport && this.transport.handleMessage(obj)) {
             return;
         }
         const reply = res => obj.callback && this.sendTo(obj.from, obj.command, res, obj.callback);
@@ -554,7 +437,11 @@ class NubertSub extends utils.Adapter {
     // ---------------------------------------------------------------- ioBroker
 
     onStateChange(id, state) {
-        if (!state || state.ack || !this.mac) {
+        // alive state of the ble-gateway (gateway mode only)
+        if (this.transport) {
+            this.transport.handleStateChange(id, state);
+        }
+        if (!state || state.ack || !this.mac || !id.startsWith(`${this.namespace}.`)) {
             return;
         }
         const key = id.split('.').pop();
@@ -595,14 +482,9 @@ class NubertSub extends utils.Adapter {
         // js-controller terminates the process if the disconnect should hang
         this.disconnect()
             .catch(() => {})
-            .finally(() => {
-                try {
-                    this.destroyBt && this.destroyBt();
-                } catch {
-                    // ignore
-                }
-                callback();
-            });
+            .then(() => this.transport && this.transport.destroy())
+            .catch(() => {})
+            .finally(() => callback());
     }
 }
 

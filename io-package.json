@@ -166,6 +166,8 @@
   "native": {
     "mac": "",
     "hci": "",
+    "source": "direct",
+    "gatewayInstance": "ble-gateway.0",
     "readbackDelay": 60,
     "idleDisconnect": 5,
     "characteristic": "dc968ed5-ed46-43d9-8562-ae5984e55e40"

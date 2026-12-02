@@ -32,7 +32,7 @@
     "node-ble": "^1.13.0"
   },
   "scripts": {
-    "test:js": "node --test test/unit/protocol.test.js test/unit/dbusfix.test.js",
+    "test:js": "node --test test/unit/protocol.test.js test/unit/dbusfix.test.js test/unit/gateway.test.js",
     "test:package": "mocha test/package --exit",
     "test:integration": "mocha test/integration --exit",
     "test": "npm run test:js && npm run test:package",

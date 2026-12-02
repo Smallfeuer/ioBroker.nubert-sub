@@ -36,11 +36,40 @@
       "lg": 6,
       "xl": 6
     },
+    "source": {
+      "type": "select",
+      "label": "BLE source",
+      "help": "Own Bluetooth controller (BlueZ), or the ble-gateway adapter that shares one controller with other adapters",
+      "options": [
+        { "value": "direct", "label": "Direct (own controller)" },
+        { "value": "gateway", "label": "Via ble-gateway" }
+      ],
+      "default": "direct",
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 6,
+      "lg": 6,
+      "xl": 6
+    },
     "hci": {
       "type": "text",
       "label": "Bluetooth adapter (empty = default)",
       "help": "e.g. hci0",
-      "newLine": true,
+      "hidden": "data.source === 'gateway'",
+      "xs": 12,
+      "sm": 12,
+      "md": 6,
+      "lg": 6,
+      "xl": 6
+    },
+    "gatewayInstance": {
+      "type": "instance",
+      "adapter": "ble-gateway",
+      "label": "BLE gateway instance",
+      "help": "The ble-gateway instance that connects to the sub",
+      "hidden": "data.source !== 'gateway'",
+      "default": "ble-gateway.0",
       "xs": 12,
       "sm": 12,
       "md": 6,

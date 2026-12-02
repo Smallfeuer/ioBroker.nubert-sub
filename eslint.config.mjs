@@ -4,7 +4,16 @@ import config from '@iobroker/eslint-config';
 export default [
     ...config,
     {
-        ignores: ['.dev-server/', '.vscode/', '*.test.js', 'test/**/*.js', '*.config.mjs', 'admin/i18n/'],
+        ignores: [
+            '.dev-server/',
+            '.vscode/',
+            '*.test.js',
+            'test/**/*.js',
+            '*.config.mjs',
+            'admin/i18n/',
+            // compiled from ioBroker.ble-gateway, kept unchanged to stay in sync
+            'lib/ble-gateway-client.js',
+        ],
     },
     {
         rules: {

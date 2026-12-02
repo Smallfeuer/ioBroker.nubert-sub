@@ -78,7 +78,8 @@ Install it in the ioBroker Admin: **Adapters** → search for "nubert-sub" → i
    The address of the nearest Nubert device is entered and saved automatically.
 3. Alternatively enter the address by hand. Find it with `bluetoothctl` → `scan le` → line *nubert X-Sub*.
 
-Other settings: Bluetooth adapter (empty = default, e.g. `hci1` for a second dongle),
+Other settings: BLE source (see [Using the ble-gateway adapter](#using-the-ble-gateway-adapter)),
+Bluetooth adapter (empty = default, e.g. `hci1` for a second dongle),
 delay of the status read-back, idle time until disconnect.
 
 ### 4. Status and error messages
@@ -100,6 +101,25 @@ delay of the status read-back, idle time until disconnect.
 | Kernel log `command 0x200c tx timeout`, adapter resets | Known issue of Realtek RTL8761B dongles. The adapter retries; a dongle with another chip (Intel, CSR, Broadcom) avoids it. |
 | Switching takes several seconds | First connect attempt aborted by BlueZ (`le-connection-abort-by-local`); the adapter retries after 1 s. Enable debug log for details. |
 
+## Using the ble-gateway adapter
+
+[ble-gateway](https://github.com/ioBroker/ioBroker.ble-gateway) is an ioBroker adapter that owns the
+Bluetooth controller of the host and lets other adapters use it over the ioBroker message bus, including
+GATT connections. Only one program can use a controller reliably, so adapters that each bring their own
+Bluetooth stack get in each other's way.
+
+Use it when other Bluetooth LE adapters run on the same host. Install and configure ble-gateway first,
+then select it in the instance settings:
+
+| Option | Description |
+|---|---|
+| **BLE source** | `Direct (own controller)` (default): BlueZ via D-Bus, as before. `Via ble-gateway`: the gateway connects to the sub for this adapter; the field "Bluetooth adapter" is hidden, the controller is chosen in the gateway. |
+| **BLE gateway instance** | The ble-gateway instance to use (default `ble-gateway.0`), only shown for `Via ble-gateway`. |
+
+Everything else works as described above, including **Search sub** (it uses the gateway's scan).
+If the gateway does not run, a command waits up to 20 s for it, then fails with *ble-gateway.0 is not running*.
+If the gateway restarts while a link is open, the link counts as dropped and the next command connects again.
+
 ## Protocol
 
 Protocol details were determined for interoperability purposes. See also the independent
@@ -111,6 +131,9 @@ projects [nubertctl](https://github.com/trougnouf/nubertctl) and
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- Optional connection through the ble-gateway adapter, which shares one Bluetooth controller with other adapters (new settings "BLE source" and "BLE gateway instance"; default unchanged: own controller via BlueZ)
+
 ### 0.4.7 (2026-11-30)
 - New states `input` (AUX / Wireless), `autoPower` and `led` (normal / auto dim / auto off)
 - Status read-back now also covers input, auto power and LED mode
