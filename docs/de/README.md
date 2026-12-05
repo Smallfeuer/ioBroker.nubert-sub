@@ -56,6 +56,8 @@ Wartezeit für das Status-Rücklesen, Leerlaufzeit bis zum Trennen.
   `info` = Start, Suchergebnis, Verbindung brauchte mehrere Versuche, `debug` = alle gesendeten/empfangenen Bytes.
 - Es gibt keine automatische Wiederholung im Hintergrund; der nächste Befehl oder `refresh` versucht es erneut.
 
+**Ausschalten mit Auto Power:** Nach etwa 20 min ohne Eingangssignal schläft der Sub ein. Im Schlaf ignoriert er das Ausschalten (er bestätigt es, spielt aber beim nächsten Signal wieder) und meldet denselben Status wie „aus“. Der Adapter schaltet ihn deshalb erst ein und etwa 3 s später aus, außer sein eigener letzter Befehl war schon „aus“. Die LED leuchtet dabei kurz auf.
+
 ## 5. Fehlerbehebung
 
 | Meldung / Verhalten | Ursache / Lösung |

@@ -23,6 +23,9 @@ const WAKE_DELAY = 4000; // the sub needs a moment after power-on before it repo
 // Right after a new connection the sub confirms a power command but sometimes does not execute it
 // (seen after longer idle times). Waiting a few seconds after connecting avoids that.
 const POWER_SETTLE = 5000;
+// Switching off from firmware sleep: wake up first (reply 1e 01 00 after ~3.5 s), then wait a bit
+const WAKE_TIMEOUT = 6000;
+const OFF_AFTER_WAKE = 3000;
 
 /**
  * D-Bus helper of node-ble objects (not part of the node-ble typings).
@@ -171,6 +174,10 @@ class NubertSub extends utils.Adapter {
         this.readbackTimer = null;
         this.idleTimer = null;
         this.stopping = false;
+        /** @type {'on'|'off'|null} last known power state; 1e 01 01 is ambiguous (sleep or off) */
+        this.lastPower = null;
+        /** @type {(() => void) | null} resolves waitForPowerOn() */
+        this.powerWaiter = null;
         this.on('ready', this.onReady.bind(this));
         this.on('stateChange', this.onStateChange.bind(this));
         this.on('unload', this.onUnload.bind(this));
@@ -446,9 +453,35 @@ class NubertSub extends utils.Adapter {
                 .join('/');
             this.setState('firmware', text, true);
         }
+        if (r.states.power === true) {
+            this.lastPower = 'on';
+            if (this.powerWaiter) {
+                this.powerWaiter();
+            }
+        }
         for (const [id, val] of Object.entries(r.states)) {
             this.setState(id, val, true);
         }
+    }
+
+    /**
+     * Wait until the sub reports "on" (1e 01 00).
+     *
+     * @param {number} ms maximum wait
+     * @returns {Promise<boolean>} true if the reply arrived in time
+     */
+    waitForPowerOn(ms) {
+        return new Promise(resolve => {
+            const timer = this.setTimeout(() => {
+                this.powerWaiter = null;
+                resolve(false);
+            }, ms);
+            this.powerWaiter = () => {
+                this.clearTimer(timer);
+                this.powerWaiter = null;
+                resolve(true);
+            };
+        });
     }
 
     // ---------------------------------------------------------------- search
@@ -578,8 +611,21 @@ class NubertSub extends utils.Adapter {
                     this.log.debug(`waiting ${wait} ms after connecting before switching`);
                     await this.delay(wait);
                 }
+                const on = bytes[2] === 0x00;
+                if (P.needsWake(on, this.lastPower)) {
+                    this.log.debug('waking the sub before switching off (off is ignored in sleep)');
+                    const woken = this.waitForPowerOn(WAKE_TIMEOUT);
+                    await this.write(P.encode('power', true));
+                    if (!(await woken)) {
+                        this.log.debug(`no "on" reply within ${WAKE_TIMEOUT} ms, switching off anyway`);
+                    }
+                    await this.delay(OFF_AFTER_WAKE);
+                }
             }
             await this.write(bytes);
+            if (key === 'power') {
+                this.lastPower = bytes[2] === 0x00 ? 'on' : 'off';
+            }
             if (key === 'power' && bytes[2] === 0x00) {
                 await this.delay(WAKE_DELAY);
                 await this.write(P.STATUS_REQ);

@@ -10,6 +10,14 @@ test('power on/off with length byte', () => {
     assert.deepEqual(P.encode('power', 'true'), [0x1f, 0x01, 0x00]);
 });
 
+test('switching off wakes the sub first unless it was switched off by us', () => {
+    assert.equal(P.needsWake(false, null), true);
+    assert.equal(P.needsWake(false, 'on'), true);
+    assert.equal(P.needsWake(false, 'off'), false);
+    assert.equal(P.needsWake(true, null), false);
+    assert.equal(P.needsWake(true, 'off'), false);
+});
+
 test('level in dB, clamped to -15..+6', () => {
     assert.deepEqual(P.encode('level', -9), [0x0b, 0x01, 6]);
     assert.deepEqual(P.encode('level', 0), [0x0b, 0x01, 15]);

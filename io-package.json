@@ -1,8 +1,21 @@
 {
   "common": {
     "name": "nubert-sub",
-    "version": "0.4.7",
+    "version": "0.4.8",
     "news": {
+      "0.4.8": {
+        "en": "Switching off now also works when the sub is asleep (auto power): it is woken up first",
+        "de": "Ausschalten funktioniert jetzt auch, wenn der Sub schläft (Auto Power): er wird erst aufgeweckt",
+        "ru": "Выключение теперь работает и в спящем режиме сабвуфера (автовключение): сначала он пробуждается",
+        "pt": "Desligar agora também funciona quando o subwoofer está a dormir (ligação automática): é acordado primeiro",
+        "nl": "Uitschakelen werkt nu ook als de sub slaapt (automatisch aan): hij wordt eerst gewekt",
+        "fr": "L'arrêt fonctionne désormais aussi lorsque le caisson est en veille (mise en marche automatique) : il est d'abord réveillé",
+        "it": "Lo spegnimento ora funziona anche quando il sub è in sospensione (accensione automatica): viene prima risvegliato",
+        "es": "El apagado ahora también funciona cuando el subwoofer está en reposo (encendido automático): primero se despierta",
+        "pl": "Wyłączanie działa teraz także, gdy subwoofer śpi (automatyczne włączanie): najpierw jest wybudzany",
+        "uk": "Вимкнення тепер працює й тоді, коли сабвуфер спить (автовмикання): спочатку його пробуджують",
+        "zh-cn": "低音炮休眠时（自动开机）现在也能关闭：先将其唤醒"
+      },
       "0.4.7": {
         "en": "New states input, auto power and LED mode, 5 s wait before switching after connecting, D-Bus match rule leak fixed",
         "de": "Neue Datenpunkte Eingang, Auto Power und LED-Modus, 5 s Wartezeit vor dem Schalten nach dem Verbinden, D-Bus-Match-Rule-Leck behoben",
