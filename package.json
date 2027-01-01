@@ -27,7 +27,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@iobroker/adapter-core": "^3.4.3",
+    "@iobroker/adapter-core": "^3.6.0",
     "dbus-next": "^0.10.2",
     "node-ble": "^1.13.0"
   },
